@@ -210,3 +210,57 @@ Mean rank over the 12 dataset × split cells (1 = best; errors and times: lower 
 - **KNN is last on ROC/APR** (often K small → coarse scores) and has the worst cross-entropy in several cells.
 - **Time:** KNN fastest to tune and fit (fitting stores the data); RF fastest to predict; TabPFN slowest to predict; MLP slowest to tune.
 
+## 7. Bonus analyses tied to lecture themes (added 2026-12-05)
+
+All from saved results (`src/bonus_analysis.py`; no retraining). Tables in `results/summary/`, figures fig10–12.
+
+### 7.1 Generalization gap vs. training size — VC bound (weeks 9–10)
+
+Lecture: test error ≤ train error + a generalization term that **shrinks with more data n** and **grows with model complexity**. Our 3 splits give 3 training sizes (2.5k / 6.25k / 10k rows). Mean train − test accuracy over the 4 datasets (`generalization_gap.csv`, `fig10_generalization_gap`):
+
+| Model | 2.5k | 6.25k | 10k |
+|---|---|---|---|
+| Random forest | 0.176 | 0.140 | 0.136 |
+| XGBoost | 0.122 | 0.085 | 0.081 |
+| TabPFN | 0.087 | 0.070 | 0.047 |
+| MLP | 0.045 | 0.032 | 0.028 |
+| SVM (RBF) | 0.055 | 0.057 | 0.045 |
+| KNN | 0.137 | 0.188 | 0.179 |
+
+- The gap falls with n for RF, XGBoost, TabPFN and MLP; SVM is flat then falls. Matches the bound's n term.
+- **KNN is the exception, and it's explainable:** with distance weighting its training accuracy is always 1.0 (each point is its own nearest neighbour), so its "gap" is just 1 − test accuracy and says nothing about memorization shrinking. KNN is non-parametric: it *is* its training data. Clearest on HIGGS, where KNN's test accuracy is lowest.
+- Complexity term: the most flexible models (RF with deep trees, KNN) have the largest gaps; the most constrained (MLP with early stopping, SVM) the smallest — consistent with the bound's h term.
+
+### 7.2 Wisdom of the crowd — does a vote beat the best model? (week 10, ensembles)
+
+Lecture: a majority vote beats its members **if each beats chance and their mistakes are roughly independent**. Soft vote (average of predicted probabilities) of the 5 models with real probabilities; SVM excluded because its saved scores are min-max-scaled decision values with no 0.5 threshold. 36 test sets (4 datasets × 3 splits × 3 trials). Source `ensemble.csv`, `error_correlation.csv`, `fig11_ensemble_vote`.
+
+- **All 5 (TabPFN in the crowd): vote beats the best single model in 1 of 36** test sets; typically 0.5–2 points worse.
+- **Without TabPFN: vote beats the best of the remaining 4 in 18 of 36**, gaining up to ~0.8 points on Letter.
+- **Why:** mistakes are strongly correlated — mean pairwise correlation of error indicators **0.56** (RF–XGBoost 0.73, RF–TabPFN 0.69); the most different pair is XGBoost–KNN (0.44). The crowd is not independent, so the lecture's condition fails; and a crowd can't out-vote one member who is clearly better than the rest (TabPFN). When members are closer in skill (the 4 without TabPFN), voting helps about half the time.
+- Note RF and XGBoost are themselves ensembles (bagging and boosting of trees) — the lecture's ideas already inside our two strongest classical models.
+
+### 7.3 Accuracy lies on unbalanced data — Adult (week 6)
+
+Adult is 24.8% positive (>50K). Mean over 3 splits × 3 trials at the default threshold; `adult_unbalanced.csv`, `fig12_adult_precision_recall`.
+
+| Model | Accuracy | Sensitivity (recall) | Specificity | Precision | F-score | Best-threshold F (oracle) | Avg. precision |
+|---|---|---|---|---|---|---|---|
+| XGBoost | 0.863 | 0.629 | 0.940 | 0.775 | 0.694 | 0.721 | 0.814 |
+| TabPFN | 0.858 | 0.611 | 0.939 | 0.768 | 0.680 | 0.715 | 0.802 |
+| Random forest | 0.855 | 0.603 | 0.937 | 0.761 | 0.673 | 0.709 | 0.784 |
+| SVM (RBF) | 0.846 | 0.588 | 0.932 | 0.740 | 0.655 | 0.685 | 0.758 |
+| MLP | 0.842 | 0.612 | 0.918 | 0.712 | 0.658 | 0.687 | 0.746 |
+| KNN | 0.829 | 0.520 | 0.931 | 0.714 | 0.602 | 0.660 | 0.705 |
+| Dummy: always ≤50K | 0.752 | 0 | 1 | — | 0 | — | — |
+| Dummy: always >50K | 0.248 | 1 | 0 | 0.248 | 0.397 | — | — |
+
+- Accuracies of 83–86% look strong, but every model **misses 37–48% of >50K earners** (sensitivity 0.52–0.63) while catching ~93% of ≤50K. The always-≤50K dummy already scores 75% accuracy with zero recall.
+- **XGBoost beats TabPFN on Adult on every metric**, including average precision — consistent with XGBoost winning all three Adult cells by accuracy.
+- Moving the threshold to the best-F point would raise F by ~0.03–0.06 for every model. ⚠️ That column picks the threshold **on the test set**, so it's an upper bound, not a fair score; a fair version would tune the threshold on validation data.
+
+### 7.4 Framings for the report (no new numbers)
+
+- **Parametric vs. non-parametric explains the speed results (week 9).** KNN and TabPFN keep the training set and consult it at every prediction (KNN searches it; TabPFN attends over it in-context), so prediction cost grows with training size: TabPFN ~3,500 ms and KNN ~15 ms per 1k rows. RF, XGBoost, SVM and the MLP compress the data into fixed parameters and predict in ~0.6–80 ms per 1k rows. (SVM's support vectors make it partly non-parametric, but with few of them it stays fast.)
+- **Occam's razor vs. scale (lecture 1).** Classical ML prefers the simpler model for the same training fit; Tu noted large modern models flip this — bigger generalizes better. TabPFN, a large pretrained transformer, has the best test accuracy *and* a smaller generalization gap than RF/XGBoost at every training size (§7.1) on small tabular data: a direct example of the modern regime, and the core of the novelty argument.
+

@@ -4,6 +4,7 @@
 ## Open
 | # | Added | Item | Blocking? | Notes |
 |---|-------|------|-----------|-------|
+| 37 | 2026-12-05 | Report: Bonus Points section should cite `02` §5–7 (speed, 8-metric ranking, VC gap, ensemble, Adult unbalanced, parametric/Occam framings) | Yes — report | |
 | 20 | 2026-11-04 | Write report incl. Bonus Points section + AI-use disclosure | Yes — submission | Due 11:59pm PST, Fri Dec 11, 2026 |
 | 34 | 2026-11-26 | Decide on a scaling experiment for rubric item 1 (dataset size, 10 pts): larger Covertype/HIGGS samples for GPU models, reported separately from the main 12.5k study | No | 04 open question |
 

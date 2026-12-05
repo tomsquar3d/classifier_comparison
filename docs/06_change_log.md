@@ -5,6 +5,12 @@ Append-only. Newest first. Never edit past entries — append corrections.
 
 ---
 
+## 2026-12-05 — Session 7
+**Files changed:** new `src/bonus_analysis.py`, `results/summary/{generalization_gap,ensemble,error_correlation,adult_unbalanced}.csv`, `figures/fig10–12`, `docs/02`, `07`, `docs/project-design.md`
+
+- Reviewed Tom's 18 COGS 118A lecture notes for bonus angles; Tom approved all proposed analyses.
+- `bonus_analysis.py` (saved results only): generalization gap vs. training size (VC bound); wisdom-of-the-crowd soft vote + error correlation (vote beats best single 1/36 with TabPFN, 18/36 without; mean error correlation 0.56); Adult unbalanced-data metrics, dummy baselines and precision–recall curves. Written up in `02` §7 with two text-only framings (parametric vs. non-parametric speed; Occam's razor vs. scale).
+
 ## 2026-11-26 — Session 6 (cont. 8)
 **Files changed:** `src/aggregate.py`, new `src/make_workbook.py`, `results/metrics/` (216), `results/scores/` (216), `results/summary/`, `figures/`, `.gitignore`, `docs/02`, `07`
 
