@@ -5,6 +5,12 @@ Append-only. Newest first. Never edit past entries — append corrections.
 
 ---
 
+## 2026-12-06 — Session 8
+**Files changed:** new `classifier_comparison.ipynb`, new `tools/build_notebook.py`, README.md
+
+- Submission notebook for Tom: all code in run order with explanations, built from `src/` (only script plumbing removed: command-line `main()`s, cross-file imports, `config.`/`models.` prefixes). Driver cells replace the command-line entry points; GPU stages behind switches in Part 0 (off by default).
+- Checked: executed top to bottom in default mode (51 s, no errors, 13 figures) and reproduced every committed CSV and PNG byte-for-byte; training path run with the sweep switch on in CPU smoke mode on fake data (10/10 jobs). Committed with outputs.
+
 ## 2026-12-05 — Session 7
 **Files changed:** new `src/bonus_analysis.py`, `results/summary/{generalization_gap,ensemble,error_correlation,adult_unbalanced}.csv`, `figures/fig10–12`, `docs/02`, `07`, `docs/project-design.md`
 

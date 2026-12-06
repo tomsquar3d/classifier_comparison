@@ -55,3 +55,7 @@ No results yet — see `07_action_items.md`.
 4. `01_experiment_pipeline.md` — how to run it
 5. `02_results.md` — what came out
 6. `07_action_items.md` — what's left
+
+## Submission notebook
+
+`classifier_comparison.ipynb` holds all the project code in run order (configuration → data import → models → tuning/training/testing → full sweep → rescoring → results, statistics and figures 1–9 → bonus analyses and figures 10–12 → spreadsheet export), with an explanation before each step. It is generated from `src/` by `python tools/build_notebook.py`, so the two never drift apart. By default it rebuilds every table and figure from the saved results in `results/`. The GPU stages (data prep, the 216-job sweep, rescoring) have switches in Part 0.
