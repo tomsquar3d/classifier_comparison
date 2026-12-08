@@ -1,0 +1,304 @@
+\documentclass{article}
+
+% NeurIPS 2023 style: put neurips_2023.sty (from the official template) in this folder.
+% [preprint] shows your name and a "Preprint" footer; with no option the paper is anonymized.
+\PassOptionsToPackage{numbers,sort&compress}{natbib}
+\usepackage[preprint]{neurips_2023}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts,amsmath}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{placeins}
+\graphicspath{{../figures/}{figures/}}
+
+\newcommand{\repourl}{https://github.com/tomsquar3d/classifier_comparison}
+
+\title{An Empirical Comparison of Supervised Learning Algorithms, Revisited:\\
+Six Classifiers, Four Datasets, and the Cost of Prediction}
+
+\author{%
+  Tom Taylor\\
+  Department of Cognitive Science\\
+  University of California, San Diego\\
+  \url{\repourl}
+}
+
+\begin{document}
+\maketitle
+
+% =========================================================================
+\begin{abstract}
+I replicated and updated the large-scale classifier comparison of Caruana and Niculescu-Mizil (2006). I compared six classifiers on four binary datasets (Adult, Letter, Covertype and HIGGS): random forest, XGBoost, an RBF-kernel SVM, a multilayer perceptron, $k$-nearest neighbors, and the tabular foundation model TabPFN. Three of the datasets are naturally close to balanced, while Adult is naturally unbalanced (24.8\% positive). I kept every dataset at its natural class rate, as the original study did, which let me compare the balanced and unbalanced cases. Each model is tuned by 5-fold grid search on three train/test splits (20/80, 50/50, 80/20), with three random trials per split, for 216 runs in total. Because the cost of running a model now matters as much as its accuracy, I also measured tuning, training and prediction time. TabPFN ranks best on average (mean rank 1.25), followed by XGBoost (2.67) and random forest (3.00); the SVM is fourth, and the MLP and KNN are last. The differences are significant (Friedman $p \approx 7\times10^{-8}$), and the same order holds over all eight of the original paper's metrics. Among the five classical models, the 2006 ordering still holds. TabPFN's accuracy comes at a price: it predicts thousands of times more slowly than the tree ensembles, which give nearly the same accuracy at the lowest prediction cost. On the unbalanced Adult data, XGBoost is the best model, and accuracy hides that every model misses 37--48\% of the positive class.
+\end{abstract}
+
+% =========================================================================
+\section{Introduction}
+
+No single learning algorithm is best on every problem, so the practical question is which algorithms tend to do well, and on what kind of data. Caruana and Niculescu-Mizil~\cite{caruana2006empirical} answered this for tabular data with a large comparison of ten learning algorithms on eleven binary problems and eight performance metrics. Before calibration, boosted trees, random forests and bagged trees did best, followed by SVMs and neural networks, with $k$-nearest neighbors and simpler methods behind. Later large comparisons broadly agreed that tree ensembles are hard to beat on tabular data~\cite{caruana2008highdim,fernandez2014hundreds,grinsztajn2022tree,shwartz2022tabular}.
+
+Two things have changed since 2006. First, the models have. Gradient-boosted trees are now usually run through fast, GPU-capable libraries such as XGBoost~\cite{chen2016xgboost}, and a new kind of model has appeared: tabular foundation models. TabPFN~\cite{hollmann2023tabpfn,hollmann2025tabpfn} is a transformer pretrained on millions of synthetic datasets. It does not fit new weights to a dataset. Instead, it reads the whole training set as part of its input and predicts in a single forward pass, with no tuning. Its own pretrained weights are fixed, but with respect to a new dataset it behaves like a non-parametric method: like $k$-nearest neighbors, it keeps the training data and uses all of it at every prediction. Its authors report that it beats tuned gradient-boosted trees on datasets of up to 10,000 samples~\cite{hollmann2025tabpfn}, and independent benchmarks find that foundation models excel on smaller datasets~\cite{erickson2025tabarena,mcelfresh2023neural}.
+
+Second, the cost of running a model has become a metric in its own right. Models are now trained, re-tuned and queried at scale, often on shared, paid GPU time, so compute time translates directly into money and energy~\cite{strubell2019energy}. Recent tabular benchmarks report runtime next to accuracy for this reason~\cite{mcelfresh2023neural,erickson2025tabarena,grinsztajn2022tree}. A model that is slightly more accurate but thousands of times slower to predict may be the wrong choice in practice. The 2006 study did not measure time at all.
+
+This paper asks two questions. Does the 2006 ranking of classical classifiers still hold with modern implementations? And where does a tabular foundation model fit, in both accuracy and speed? My contributions are:
+\begin{itemize}
+  \item a replication of the 2006 protocol with six classifiers on four binary datasets, three train/test splits and three trials each, tuning in every trial;
+  \item an updated comparison that adds XGBoost and TabPFN, evaluated with all eight of the paper's metrics and tested for significance;
+  \item measurements of tuning, training and prediction time, so accuracy can be weighed against cost;
+  \item analyses linking the results to core learning theory: how the generalization gap changes with training size; whether averaging the six models' predictions (an ensemble vote) beats the best single model, and why it usually does not here; and how accuracy can mislead on unbalanced data.
+\end{itemize}
+
+% =========================================================================
+\section{Method}
+
+\subsection{Classifiers}
+I compared six classifiers (Table~\ref{tab:classifiers}). Four come from the original study, one (XGBoost) is a modern library for the boosted trees in the original study, and one (TabPFN) is new. All except KNN run on a GPU. Each model's hyperparameters are tuned over the grid in Table~\ref{tab:grids}, which follows Section~2.1 of~\cite{caruana2006empirical}, trimmed where a range only underfits at this data size.
+
+\begin{table}[h]\centering\small
+\caption{Classifiers and the libraries used to run them.}\label{tab:classifiers}
+\begin{tabular}{llll}\toprule
+Classifier & Library & Hardware & Settings tried \\\midrule
+Random forest~\cite{breiman2001random} & cuML~\cite{raschka2020machine} & GPU & 8 (7 on Letter) \\
+XGBoost~\cite{chen2016xgboost} & xgboost & GPU & 16 \\
+SVM, RBF kernel~\cite{cortes1995support} & cuML & GPU & 48 \\
+MLP~\cite{rumelhart1986learning} & PyTorch~\cite{paszke2019pytorch} with skorch~\cite{skorch} & GPU & 8 \\
+KNN~\cite{cover1967nearest} & scikit-learn~\cite{pedregosa2011scikit} & CPU & 24 \\
+TabPFN v2~\cite{hollmann2025tabpfn} & tabpfn & GPU & 1 (no tuning) \\
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[h]\centering\small
+\caption{Hyperparameter grids, searched with 5-fold cross-validation. Fixed settings are listed under each model.}\label{tab:grids}
+\begin{tabular}{l l >{\raggedright\arraybackslash}p{6.6cm}}\toprule
+Classifier & Hyperparameter & Values searched \\\midrule
+Random forest & features per split & 1, 2, 4, 6, 8, 12, 16, 20 \\
+ & \multicolumn{2}{l}{\textit{fixed: 1,024 trees, max depth 32}} \\\midrule
+XGBoost & number of trees & 32, 128, 512, 2048 \\
+ & max depth & 2, 4, 6, 8 \\
+ & \multicolumn{2}{l}{\textit{fixed: learning rate 0.1}} \\\midrule
+SVM (RBF) & kernel width $\gamma$ & 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 2 \\
+ & penalty $C$ & 0.01, 0.1, 1, 10, 100, 1000 \\\midrule
+MLP & hidden layers & (32), (128), (128, 128), (128, 128, 128) \\
+ & SGD momentum & 0.5, 0.9 \\
+ & \multicolumn{2}{l}{\textit{fixed: learning rate 0.01; early stopping (patience 10, max 200 epochs)}} \\\midrule
+KNN & neighbors $K$ & 1, 3, 5, 9, 15, 25, 45, 75, 125, 201, 351, 501 \\
+ & weighting & uniform, distance \\\midrule
+TabPFN & \multicolumn{2}{l}{\textit{none: run through the same cross-validation only to get a validation accuracy}} \\
+\bottomrule\end{tabular}
+\end{table}
+
+Features are standardized (mean 0, standard deviation 1) for the SVM, MLP and KNN, inside the cross-validation pipeline so the scaler is fit on training folds only. Trees and TabPFN use raw features, as in the paper. The MLP's early stopping holds out 10\% of each training fold. KNN runs on scikit-learn because the GPU implementation does not support distance weighting.
+
+\subsection{Datasets}
+I used four binary datasets (Table~\ref{tab:datasets}). Adult, Letter and Covertype come from the original study, binarized with its rules: Adult predicts income above \$50K, Letter separates the letters A--M from N--Z, and Covertype separates its largest class (lodgepole pine) from the rest. HIGGS~\cite{baldi2014higgs}, a particle-physics task that separates signal events from background, adds a larger and harder problem. For Adult I dropped rows with missing values and one-hot encoded the categorical features.
+
+To give every classifier exactly the same data, each dataset is reduced once to a stratified, fixed-seed sample of 12,500 rows before any splitting. This also keeps the largest training split at 10,000 rows, TabPFN's limit.
+
+I did not rebalance any dataset. Letter, Covertype and HIGGS are naturally close to balanced (48.8--53.0\% positive), while Adult is naturally unbalanced (24.8\% positive, close to the paper's 25\%). Keeping each dataset at its natural rate matches the original study, and it let me compare how the models behave on balanced and unbalanced data. Because the majority class is a meaningful baseline on unbalanced data, I report it next to every accuracy.
+
+\begin{table}[h]\centering\small
+\caption{Datasets after preparation. Every dataset is sampled to 12,500 rows, stratified, at its natural class rate.}\label{tab:datasets}
+\begin{tabular}{lrrrrl}\toprule
+Dataset & Source rows & Features & \% positive & Majority baseline & Positive class \\\midrule
+Adult~\cite{kohavi1996scaling} & 45,222 & 104 & 24.8 & 0.752 & income $>$ \$50K \\
+Letter~\cite{frey1991letter} & 20,000 & 16 & 50.3 & 0.503 & letters N--Z \\
+Covertype~\cite{blackard1999covertype} & 581,012 & 54 & 48.8 & 0.512 & lodgepole pine \\
+HIGGS~\cite{baldi2014higgs} & 11M (199,190 read) & 28 & 53.0 & 0.530 & signal \\
+\bottomrule\end{tabular}
+\end{table}
+
+\subsection{Protocol}
+For each dataset I used three train/test splits (20/80, 50/50 and 80/20), giving 2,500, 6,250 and 10,000 training rows. Each split is repeated in three random stratified trials. All splits are computed in advance, so every classifier sees the same rows in every cell. This gives $4\times3\times3\times6=216$ runs.
+
+In every trial, each classifier is tuned by grid search with 5-fold cross-validation on the training split only, as the original study tuned in every trial. The best setting is refit on the whole training split and evaluated once on the test split. For each run I recorded training accuracy (of the refit model), mean validation accuracy over the five folds, test accuracy, the selected hyperparameters, and the full cross-validation results.
+
+\subsection{Metrics}
+\textbf{Accuracy.} The main metric is test accuracy, reported as the mean and standard deviation over three trials.
+
+\textbf{The paper's full metric set.} Following~\cite{caruana2006empirical}, I also computed F-score (FSC), lift at 25\% (LFT), ROC area, average precision (APR), precision--recall break-even point (BEP), root-mean-squared error (RMS) and cross-entropy (MXE). The probability-based metrics use each model's predicted probabilities. The SVM has no probabilities, so its decision values are min--max scaled to $[0,1]$; unlike the paper, I did not apply Platt scaling~\cite{platt1999probabilistic}.
+
+\textbf{Speed.} For each run I recorded the grid-search time, the time to fit the final model, and the prediction time. Prediction is timed on a fixed 2,500-row sample of the test set: one untimed warm-up, then the median of five repeats, stopping the clock when predictions are back in memory. All runs used the same GPU type (an NVIDIA RTX PRO 6000 Blackwell slice on UCSD's DSMLP cluster), so the timings are comparable.
+
+\textbf{Ranking and significance.} I ranked the six classifiers within each of the 12 dataset--split cells (1 = most accurate) and averaged each model's ranks. Two standard tests then check whether the differences are real or could be chance~\cite{demsar2006statistical}. The \emph{Friedman test} asks whether all six models could have the same true average rank; a small $p$-value means at least some of them really differ. The \emph{Nemenyi test} then says which pairs differ. It gives a \emph{critical difference} (CD): two models whose average ranks differ by more than the CD are significantly different at the 5\% level, and two that are closer than the CD cannot be told apart with this much data. Following the paper's Table~4, I also bootstrapped the results, as described in Section~\ref{sec:ranking}.
+
+% =========================================================================
+\section{Experiments}
+
+\subsection{Main results}
+Table~\ref{tab:main} gives mean test accuracy for every model, dataset and split; the full train/validation/test accuracies and the hyperparameters chosen in each trial are in Appendix~\ref{app:full}. Every model beats the majority-class baseline everywhere, but by very different margins: HIGGS is the hardest problem (best accuracy 0.732 against a baseline of 0.530), and Adult has the smallest gain over its baseline (0.870 against 0.752).
+
+\input{tab_main.tex}
+
+TabPFN is the most accurate model in 9 of the 12 cells. XGBoost wins the other three, all of them on Adult. Results are stable across trials: the mean standard deviation of test accuracy is 0.003--0.008 per model.
+
+\subsection{Ranking and significance}\label{sec:ranking}
+Averaged over the 12 cells, the mean ranks are TabPFN 1.25, XGBoost 2.67, random forest 3.00, SVM 3.58, KNN 5.17 and MLP 5.33. The Friedman test rejects the idea that all six are equal ($\chi^2=41.67$, $p=6.9\times10^{-8}$). The Nemenyi critical difference is 2.18 ranks (Figure~\ref{fig:cd}). By that standard, TabPFN is significantly better than the SVM, KNN and MLP; XGBoost is better than KNN and the MLP; and random forest is better than the MLP. TabPFN is \emph{not} significantly better than XGBoost or random forest, and the three middle models (XGBoost, random forest, SVM) cannot be separated.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.75\linewidth]{fig8_critical_difference.pdf}
+\caption{Critical-difference diagram for mean rank by test accuracy over 12 dataset--split cells (Nemenyi, $\alpha=0.05$, CD $=2.18$). Models joined by a bar are not significantly different.}\label{fig:cd}
+\end{figure}
+
+To see how stable this order is, I bootstrapped the results, as the paper did in its Table~4. I drew 1,000 new sets of results by resampling the dataset--split cells and trials with replacement, ranked the models in each set by mean accuracy, and counted how often each model landed in each place. The percentages are those counts. TabPFN came first in 99.9\% of the resampled sets, XGBoost second in 82.6\%, random forest third in 82.3\%, and the SVM fourth in 99.6\%. A value near 100\% means the place is very stable; a lower value, such as XGBoost's 82.6\%, means XGBoost and random forest sometimes swap places. The MLP and KNN swap fifth and sixth place depending on whether the summary is mean accuracy or mean rank, which agrees with the Nemenyi test calling them tied.
+
+\textbf{Comparison with the 2006 study.} For the five classical models, the original ordering holds: boosted trees and random forests at the top, the SVM next, and the neural network and KNN behind. The only change at the top is the new model, TabPFN.
+
+\subsection{Effect of training-set size}
+More training data gives higher test accuracy in 23 of the 24 dataset--model series (Figure~\ref{fig:trainsize}). The single exception is KNN on Adult, which stays flat (0.830, 0.828, 0.830). Gains are smallest on Adult, the unbalanced dataset: no model improves by more than 1.5 points between 2,500 and 10,000 training rows, while on Letter and Covertype models such as the SVM and KNN improve by three to six points. Part of the reason may be that accuracy on Adult is dominated by the majority class, which every model already gets mostly right; Section~\ref{sec:adult} shows where the models actually struggle. TabPFN leads at every training size on Letter, Covertype and HIGGS, and its lead is largest at the smallest size, where it was designed to be strong.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{fig1_test_acc_vs_train_size.pdf}
+\caption{Test accuracy against the share of data used for training (2,500 / 6,250 / 10,000 rows). Bands show $\pm1$ standard deviation over three trials.}\label{fig:trainsize}
+\end{figure}
+
+\subsection{Hyperparameters}
+The selected hyperparameters (Table~\ref{tab:params}) follow each dataset's structure. On Letter, KNN always chooses $K=1$ and XGBoost chooses deep trees, which suits a problem with sharp, local class boundaries. On Adult and HIGGS, KNN prefers large $K$ (25--125), the SVM prefers small $\gamma$, and the MLP often prefers its smallest network. These are all signs of noisier data, where smoother decision boundaries generalize better. The cross-validation curves (Figures~\ref{fig:hp} and~\ref{fig:knn} in the appendix) show that accuracy changes smoothly around the selected values, so the grids cover the useful range.
+
+\subsection{Overfitting}
+Training accuracy is close to 1.0 for random forest and often for KNN, so these models have the largest mean train--test gaps (0.151 and 0.168). For random forest this reflects deep, nearly unpruned trees. For KNN it is partly an artifact: with distance weighting or $K=1$, every training point is its own nearest neighbor, so training accuracy is 1.0 by construction. The MLP (with early stopping) and the SVM have the smallest gaps (0.035 and 0.053). A small gap does not mean better test accuracy: random forest overfits the most of the strong models but still ranks third.
+
+\subsection{All eight metrics}
+Table~\ref{tab:metrics} repeats the ranking for each of the paper's eight metrics. The order over the eight-metric average is TabPFN (1.25), XGBoost (2.43), random forest (2.88), SVM (4.29), MLP (4.73) and KNN (5.42), and it is again significant (Friedman $\chi^2=49.96$, $p=1.4\times10^{-9}$). Two patterns repeat the 2006 findings. The uncalibrated SVM is fourth on the threshold and ranking metrics but last on RMS and tied for last on cross-entropy, because its raw scores are poor probabilities; the original study fixed this with Platt scaling. The MLP is the reverse: it ranks last or next-to-last on accuracy but fourth on cross-entropy, ahead of the SVM and KNN, because its outputs are reasonable probabilities even where its accuracy lags.
+
+\input{tab_metrics.tex}
+
+% =========================================================================
+\section{Conclusion}
+Twenty years on, the main finding of Caruana and Niculescu-Mizil still holds: among classical models, boosted trees and random forests are the strongest general-purpose choice for tabular data, ahead of the SVM, neural network and KNN. The tabular foundation model TabPFN is the most accurate model overall, first on 9 of 12 cells and across all eight metrics, without any tuning. However, it is not significantly better than XGBoost or random forest in my tests, it loses to XGBoost on the unbalanced Adult data, and it is by far the slowest model to make predictions. When prediction cost matters, the tree ensembles give nearly the same accuracy at a tiny fraction of the cost.
+
+\textbf{Limitations.} My datasets are small (12,500 rows each, at most 10,000 for training), partly because TabPFN cannot train on more; results could differ on larger data, where tree ensembles are known to gain ground~\cite{mcelfresh2023neural}. My test sets (2,500--10,000 rows) are smaller than the paper's large final test sets, and four datasets give limited statistical power, which is one reason several differences are not significant. I did not calibrate the SVM, which penalizes it on the probability metrics. My Covertype class rate (48.8\% positive) differs from the 36\% listed in the original paper's dataset table, even though both use the largest class; the paper may have used a different subset. Finally, all timings come from one GPU type; absolute times will differ on other hardware, though the large gaps between models should not.
+
+\textbf{Future work.} Natural next steps are a scaling study on larger Covertype and HIGGS samples (without TabPFN, or with its newer versions), calibrating the SVM and boosted trees as the original study did, and tuning the decision threshold on validation data for unbalanced problems.
+
+% =========================================================================
+\section{Bonus analyses}\label{sec:bonus}
+
+Beyond the required comparison, I (i) use six classifiers and four datasets, more than the minimum; (ii) add a modern tabular foundation model; (iii) evaluate all eight of the paper's metrics with significance tests (Table~\ref{tab:metrics}); and (iv) add the analyses below, which use only saved results and no retraining.
+
+\subsection{Accuracy versus speed}
+Table~\ref{tab:speed} and Figure~\ref{fig:speed} show what each model costs at the 80/20 split. TabPFN is the most accurate, but it needs about 3.5 seconds per 1,000 predictions, roughly 6,000 times slower than random forest (0.58 ms) and 2,000 times slower than XGBoost (1.73 ms). The reason is how it works: TabPFN keeps the training set and attends over it at every prediction. KNN does the same, searching the training set at each prediction (15 ms per 1,000 rows). With respect to the data, both are non-parametric: their prediction cost grows with the training data. Random forest, XGBoost, the SVM and the MLP compress the data into a fixed set of parameters and predict far faster. For tuning, the MLP is slowest (about five minutes per run) and KNN fastest, since fitting KNN only stores the data.
+
+\begin{table}[h]\centering\small
+\caption{Speed at the 80/20 split (10,000 training rows): median over the four datasets and three trials; accuracy is the mean over the four datasets. Same GPU type for every run.}\label{tab:speed}
+\begin{tabular}{lrrrr}\toprule
+Model & Tune (s) & Final fit (s) & Predict (ms / 1k rows) & Mean test acc. \\\midrule
+TabPFN & 104.9 & 3.52 & 3480 & 0.862 \\
+XGBoost & 53.8 & 0.52 & 1.73 & 0.849 \\
+Random forest & 84.6 & 1.78 & 0.58 & 0.846 \\
+SVM (RBF) & 52.5 & 0.14 & 1.17 & 0.832 \\
+MLP & 307.5 & 5.35 & 80.0 & 0.822 \\
+KNN & 29.4 & 0.004 & 15.3 & 0.808 \\
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\linewidth]{fig5_accuracy_vs_speed.pdf}
+\caption{Mean test accuracy at the 80/20 split against prediction time (left) and tuning time (right), both on log scales.}\label{fig:speed}
+\end{figure}
+
+\subsection{Generalization gap and training size}
+Learning theory bounds test error by training error plus a term that shrinks as the number of training examples $n$ grows and grows with model complexity. My three splits give three values of $n$. Averaged over datasets, the train--test gap falls as $n$ grows for random forest (0.176 to 0.136), XGBoost (0.122 to 0.081), TabPFN (0.087 to 0.047) and the MLP (0.045 to 0.028); the SVM's gap is flat and then falls (Figure~\ref{fig:gap}). KNN is the exception, because its training accuracy is always 1.0: its ``gap'' is just its test error. The most flexible models (random forest, KNN) have the largest gaps and the most constrained (the MLP with early stopping, the SVM) the smallest, which matches the complexity term. TabPFN is a very large model, yet it has a smaller gap than random forest or XGBoost at every training size. This illustrates a modern pattern in which large pretrained models generalize well despite their size.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\linewidth]{fig10_generalization_gap.pdf}
+\caption{Mean train--test accuracy gap against training size, averaged over the four datasets (left) and for each dataset.}\label{fig:gap}
+\end{figure}
+
+\subsection{Does a vote beat the best model?}
+A majority vote beats its members when each is better than chance and their mistakes are roughly independent. I averaged the predicted probabilities of the five models that output probabilities (the SVM is excluded) on all 36 test sets. The vote beat the best single model in only 1 of 36 cases. Without TabPFN, it beat the best of the remaining four in 18 of 36, gaining up to about 0.8 points on Letter (Figure~\ref{fig:ensemble}, left). The reason is that the models make the same mistakes: the average correlation between their errors is 0.56 (0.73 between random forest and XGBoost; Figure~\ref{fig:ensemble}, right), so the independence condition fails, and a vote cannot outvote one member that is clearly better than the rest. Random forest and XGBoost are themselves ensembles of trees, so ensembling is already built into the two strongest classical models.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\linewidth]{fig11_ensemble_vote.pdf}
+\caption{Left: accuracy of the soft-vote ensemble minus the best single model, with TabPFN in the vote (circles) and without it (squares). Right: correlation between the models' errors.}\label{fig:ensemble}
+\end{figure}
+
+\subsection{Accuracy on unbalanced data: Adult}\label{sec:adult}
+On Adult, 75.2\% of people earn \$50K or less, so a model that always predicts ``$\le$\$50K'' already scores 75.2\% accuracy while never finding a single high earner. Table~\ref{tab:adult} shows that the 83--86\% accuracies hide a real weakness: at the default threshold, every model misses 37--48\% of high earners (recall 0.52--0.63), while catching about 93\% of the majority class. XGBoost is the best model on Adult on every metric, including average precision, ahead of TabPFN. Moving the threshold would raise the F-score by about 0.03--0.06 for every model; that threshold was chosen on the test set, so it is an upper bound rather than a fair score.
+
+\begin{table}[h]\centering\small
+\caption{Adult (24.8\% positive) at the default threshold, mean over 3 splits $\times$ 3 trials. Precision and average precision are undefined for a model that never predicts the positive class (n/a).}\label{tab:adult}
+\begin{tabular}{lcccccc}\toprule
+Model & Accuracy & Recall & Specificity & Precision & F-score & Avg. precision \\\midrule
+XGBoost & 0.863 & 0.629 & 0.940 & 0.775 & 0.694 & 0.814 \\
+TabPFN & 0.858 & 0.611 & 0.939 & 0.768 & 0.680 & 0.802 \\
+Random forest & 0.855 & 0.603 & 0.937 & 0.761 & 0.673 & 0.784 \\
+SVM (RBF) & 0.846 & 0.588 & 0.932 & 0.740 & 0.655 & 0.758 \\
+MLP & 0.842 & 0.612 & 0.918 & 0.712 & 0.658 & 0.746 \\
+KNN & 0.829 & 0.520 & 0.931 & 0.714 & 0.602 & 0.705 \\\midrule
+Always ``$\le$\$50K'' & 0.752 & 0 & 1 & n/a & 0 & n/a \\
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\linewidth]{fig12_adult_precision_recall.pdf}
+\caption{Adult. Left: precision--recall curves (80/20 split, trial 1). Right: accuracy, recall and specificity at the default threshold.}\label{fig:adultpr}
+\end{figure}
+
+\FloatBarrier
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% =========================================================================
+\newpage
+\appendix
+\section{Full results}\label{app:full}
+
+\input{tab_trainvaltest.tex}
+\input{tab_params.tex}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\linewidth]{fig3_svm_heatmaps.pdf}
+\caption{SVM cross-validation accuracy over $C\times\gamma$ (80/20 split, trial 1).}\label{fig:hp}
+\end{figure}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\linewidth]{fig4_knn_curves.pdf}
+\caption{KNN cross-validation train and validation accuracy against $K$ (80/20 split, trial 1).}\label{fig:knn}
+\end{figure}
+
+% =========================================================================
+\clearpage
+\section{AI use disclosure}\label{app:ai}
+
+\textbf{AI systems used:} Claude (Anthropic), through claude.ai and Claude Code; the most recent sessions used Claude Opus 5.5. Gemini (Google) was used for an independent review. \textbf{Period:} November--December 2026. The assignment allows AI-assisted coding as long as its use is stated clearly. This section describes what the AI did, what I did, and how the work was checked. The same statement is in \texttt{AI\_DISCLOSURE.md} in the repository (\url{\repourl}).
+
+\textbf{What the AI was used for.}
+\begin{itemize}
+  \item \emph{Design discussion.} I designed the experiment, for example capping every dataset at 12,500 rows so all six classifiers train on identical data, tuning in every trial, adapting the hyperparameter grids from the paper's Section~2.1, and adding the paper's full set of eight metrics plus timing. I used Claude to talk through these ideas, explain trade-offs, and check the design against the assignment rubric and the original paper.
+  \item \emph{Writing code.} Claude wrote most of the project code and the submission notebook: data download and preparation, model setup, the tuning/training/testing job, the resumable 216-job sweep, rescoring for the probability-based metrics, aggregation, statistical tests and all figures, the bonus analyses and the spreadsheet export.
+  \item \emph{Testing the code.} Claude tested the code in its own workspace on synthetic data, using CPU versions of the models, before I ran it on the GPU.
+  \item \emph{Analysis support.} Claude generated the summary tables, the Friedman/Nemenyi tests and the bootstrap rank analysis from the saved results, and drafted the explanations of the results in the project documentation.
+  \item \emph{Writing this report.} Claude drafted the report from my results, outline and design notes; I reviewed, edited and rewrote it.
+  \item \emph{Repository work.} Claude made most of the commits to the GitHub repository, at my direction.
+\end{itemize}
+
+\textbf{What I did.}
+\begin{itemize}
+  \item Chose the project direction and made the design decisions, including the six classifiers (with TabPFN as my addition to the paper), the four datasets, keeping all class rates natural as the paper did, and which bonus analyses to include.
+  \item Ran all the experiments on UCSD's DSMLP cluster: setting up the environment, preparing the data, the timing test, the 216-job sweep (three runs, one per trial) and the rescoring run. No experiment results were produced by the AI; every number in this report comes from those runs.
+  \item Debugged problems on the cluster with Claude's help.
+  \item Reviewed the results and figures, asked for changes, and checked the outputs against the assignment requirements.
+  \item Reviewed, edited and rewrote the report.
+\end{itemize}
+
+\textbf{How the work was checked.}
+\begin{itemize}
+  \item The code was tested on synthetic data before the real runs, and with a short GPU test of all six models before the full sweep.
+  \item Each refit model in the rescoring step was checked against the sweep's accuracy. They matched exactly for five of six models; the neural network differed slightly because GPU neural-network training is not bit-for-bit repeatable.
+  \item The submission notebook was run top to bottom and reproduced every saved results table and figure exactly.
+  \item As an independent cross-check, I had a second AI system, Gemini (Google), review this report and the code notebook. It checked the method for data leakage and other validity problems, and checked that the numbers in the text match the code's outputs. It found no errors in the method or the main results; I fixed the small wording and rounding issues it pointed out.
+  \item All design decisions, deviations from the paper and their reasons are recorded in the repository's decision log, with a dated change log.
+\end{itemize}
+
+\textbf{Limits of the AI's role.} Claude had no direct access to the DSMLP cluster and could not run anything on the GPU; I ran every real experiment and copied the results back. Claude did not have access to the course's grading or to any other student's work.
+
+\end{document}
